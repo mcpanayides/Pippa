@@ -51,7 +51,7 @@ jobs:
             Pippa_*_portable.exe
       - name: Publish only if installed copies will be able to update from it
         run: |
-          gh release download "$TAG" -p latest.json
+          gh release download "$TAG" -p latest.json --clobber
           [ "$(jq -r .version latest.json)" = "${TAG#v}" ]
           [ -n "$(jq -r '.platforms["windows-x86_64"].signature // empty' latest.json)" ]
           gh release edit "$TAG" --draft=false --latest
