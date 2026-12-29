@@ -208,6 +208,15 @@ pub fn caution(id: &str) -> Option<&'static str> {
     }
 }
 
+/// Whether any winget is at work. If Windows won't say, assume so: tidying up can wait.
+pub fn running() -> bool {
+    let mut cmd = Command::new("tasklist");
+    cmd.args(["/fi", "imagename eq winget.exe", "/fo", "csv", "/nh"]);
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000);
+    cmd.output().map_or(true, |o| String::from_utf8_lossy(&o.stdout).to_lowercase().contains("winget.exe"))
+}
+
 pub fn exe() -> PathBuf {
     std::env::var_os("PIPPA_WINGET").map(PathBuf::from).unwrap_or_else(|| "winget".into())
 }

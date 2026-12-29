@@ -76,6 +76,12 @@ function draw(s) {
   $('newer').firstElementChild.textContent = `Pippa ${s.newer} is out. You have ${s.version}.`;
   $('renew').textContent = s.portable ? 'Get it' : s.renewing != null ? `${s.renewing}%` : 'Update Pippa';
   $('renew').disabled = !idle;
+  const l = s.last;
+  show($('last'), l && !installing);
+  if (l) $('last').firstElementChild.textContent = `${new Date(l.at * 1000).toLocaleString([], { weekday: 'long', hour: '2-digit', minute: '2-digit' })}, on schedule: ` + (l.problem
+    ? `I couldn't update your apps. ${l.problem}`
+    : (l.updated ? `I updated ${plural(l.updated, 'app')}.` : 'there was nothing I could update.') + (l.failed ? ` ${plural(l.failed, "app wasn't", "apps weren't")} updated.` : ''));
+  $('when').lastElementChild.textContent = s.schedule.on ? s.schedule.times.map(t => `${dayWords(t.days)} at ${clock(t.at)}`).join(', ') : 'Set a schedule';
   show($('problem'), s.problem).textContent = s.problem;
 
   // Rebuilding the list must not lose the person's place in it.
@@ -98,7 +104,7 @@ function draw(s) {
   show($('empty'), none);
   $('empty').firstElementChild.textContent = s.missing
     ? 'App Installer is free and made by Microsoft. Install it from the Microsoft Store, then check again.'
-    : 'Come back whenever you like. I only look when you open me, and I never install anything you did not tick.';
+    : 'Come back whenever you like. I only look when you open me or at the times you set, and I never install anything you did not tick.';
   $('empty').lastElementChild.textContent = s.missing ? 'Open the Microsoft Store' : 'Check again';
 
   $('foot').textContent = installing ? 'Leave the apps being updated closed until I finish.'
@@ -110,6 +116,66 @@ function draw(s) {
   go.disabled = installing ? s.stopping : !idle;
   $('version').textContent = `Pippa ${s.version}`;
 }
+
+// The schedule. Monday comes first; 1 January 2024 was a Monday, which gives the day names in the person's own language.
+const DAY = [...Array(7)].map((_, i) => new Date(2024, 0, 1 + i));
+const short = DAY.map(d => d.toLocaleDateString([], { weekday: 'short' }));
+const KINDS = { 'Every day': '1111111', Weekdays: '1111100', Weekends: '0000011' };
+const bits = days => days.map(Number).join('');
+const clock = at => new Date(2024, 0, 1, ...at.split(':')).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+function dayWords(days) {
+  const kind = Object.keys(KINDS).find(k => KINDS[k] === bits(days));
+  return kind ?? short.filter((_, i) => days[i]).join(', ');
+}
+
+function addTime(time) {
+  const row = make('div', 'time'), kind = make('select'), at = make('input'), gone = make('button', 'quiet', 'Remove'), days = make('div', 'days');
+  kind.setAttribute('aria-label', 'Which days');
+  for (const k of [...Object.keys(KINDS), 'Chosen days']) kind.append(make('option', '', k));
+  at.type = 'time'; at.required = true; at.value = time.at; at.setAttribute('aria-label', 'Time');
+  gone.type = 'button';
+  gone.onclick = () => { row.remove(); $('more').focus(); count(); };
+  const boxes = short.map((d, i) => {
+    const l = make('label', '', d), b = make('input');
+    b.type = 'checkbox'; b.checked = time.days[i];
+    b.setAttribute('aria-label', DAY[i].toLocaleDateString([], { weekday: 'long' }));
+    b.onchange = name;
+    l.append(b); days.append(l);
+    return b;
+  });
+  function name() { kind.value = Object.keys(KINDS).find(k => KINDS[k] === bits(boxes.map(b => b.checked))) ?? 'Chosen days'; }
+  kind.onchange = () => KINDS[kind.value] ? boxes.forEach((b, i) => b.checked = KINDS[kind.value][i] === '1') : boxes[0].focus();
+  name();
+  row.read = () => ({ days: boxes.map(b => b.checked), at: at.value });
+  row.append(kind, at, gone, days);
+  $('times').append(row);
+  count();
+}
+const count = () => [...$('times').children].forEach((r, _, all) => show(r.querySelector('button'), all.length > 1));
+const fresh = kind => ({ days: [...KINDS[kind]].map(b => b === '1'), at: kind === 'Weekends' ? '03:00' : '20:00' });
+const turn = () => { $('plan-rest').disabled = !$('plan-on').checked; };
+
+$('when').onclick = () => {
+  const s = now.schedule;
+  $('times').replaceChildren();
+  (s.times.length ? s.times : [fresh('Weekdays')]).forEach(addTime);
+  $('plan-on').checked = s.on || !s.times.length;
+  $('wake').checked = s.wake;
+  show($('plan-problem'), false);
+  turn();
+  $('plan').showModal();
+};
+$('plan-on').onchange = turn;
+$('more').onclick = () => { addTime(fresh('Weekends')); $('times').lastElementChild.querySelector('select').focus(); };
+$('cancel').onclick = () => $('plan').close();
+$('plan').querySelector('form').onsubmit = async e => {
+  e.preventDefault();
+  try {
+    await invoke('plan', { schedule: { on: $('plan-on').checked, wake: $('wake').checked, times: [...$('times').children].map(r => r.read()) } });
+    $('plan').close();
+  } catch (err) { show($('plan-problem'), true).textContent = err; }
+};
+$('last').lastElementChild.onclick = () => invoke('seen');
 
 $('go').onclick = () => invoke(now.busy === 'installing' ? 'stop' : now.missing ? 'check' : 'install');
 $('again').onclick = () => invoke('check');

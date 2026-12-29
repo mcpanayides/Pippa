@@ -8,8 +8,7 @@
 </head>
 <body>
 <header>
-  <svg id="pip" viewBox="0 -18 64 98" aria-hidden="true">
-    <path class="leaf" d="M32 5C31 0 31.5-3 32-6M32-5C24-4 18-8 16-15C25-17 31-13 32-5ZM32-5C33-12 39-16 47-14C46-6 40-3 32-5Z"/>
+  <svg id="pip" viewBox="0 0 64 80" aria-hidden="true">
     <path class="body" d="M32 3C37 16 58 30 58 51a26 26 0 0 1-52 0C6 30 27 16 32 3Z"/>
     <path class="shine" d="M16 41c1-7 5-12 9-16"/>
     <g class="eyes open"><circle cx="23" cy="50" r="3.6"/><circle cx="41" cy="50" r="3.6"/></g>
@@ -21,11 +20,15 @@
     <h1 id="title" role="status">Hello, I'm Pippa.</h1>
     <p id="sub"></p>
   </div>
+  <button id="when"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><path d="M10 5.5V10l3 2"/></svg><span></span></button>
 </header>
 <div id="bar" role="progressbar" aria-label="Updates installed" hidden><i></i></div>
 
 <div id="newer" class="strip" hidden>
   <span></span><button id="renew" class="quiet"></button>
+</div>
+<div id="last" class="strip" hidden>
+  <span></span><button class="quiet">OK</button>
 </div>
 <div id="problem" class="strip bad" role="alert" hidden></div>
 
@@ -47,6 +50,25 @@
   <button class="link" data-open="website">About Pippa</button>
   <button class="link" data-open="log">History</button>
 </div>
+<dialog id="plan" aria-labelledby="plan-title">
+  <form method="dialog">
+    <h2 id="plan-title">When should I update your apps?</h2>
+    <label class="line"><input type="checkbox" id="plan-on"><span>Update my apps on a schedule</span></label>
+    <fieldset id="plan-rest">
+      <div id="times"></div>
+      <button type="button" id="more" class="quiet">Add another time</button>
+      <label class="line"><input type="checkbox" id="wake"><span>Wake the PC if it's asleep</span></label>
+      <ul class="notes">
+        <li>I update every app you haven't unticked, including ones that turn up later.</li>
+        <li>If the PC is off or you're signed out, I do it when you're back.</li>
+        <li>Some apps need Windows' permission. If nobody answers, I skip them and tell you.</li>
+        <li>On a laptop, I only start while it's plugged in.</li>
+      </ul>
+    </fieldset>
+    <p id="plan-problem" role="alert" hidden></p>
+    <div class="ends"><button type="button" id="cancel" class="quiet">Cancel</button><button type="submit" class="main">Save</button></div>
+  </form>
+</dialog>
 <script src="pippa.js"></script>
 </body>
 </html>

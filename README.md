@@ -1,12 +1,14 @@
 <img src="src-tauri/icons/128x128.png" width="72" alt="">
 
-# Pippa
+# Pippa: update all your Windows apps in one place
 
 **Politely Installs Program Patches, After asking.**
 
-Pippa shows you which of your Windows apps have updates, and installs the ones you tick.
+[**Download Pippa for Windows**](https://github.com/mcpanayides/Pippa/releases/latest) · free, open source, no adverts
 
-![Pippa's window: a list of apps with updates, each with a tick box, and a button to install them](docs/pippa.png)
+Pippa is a small app updater for Windows 10 and 11. She shows you which of your installed programs have updates, and installs the ones you tick. She is a friendly window for `winget upgrade`, so you never need to open a terminal.
+
+![Pippa's window: a list of Windows apps with updates, each with a tick box, and a button to install them](docs/pippa.png)
 
 ## Get Pippa
 
@@ -25,11 +27,19 @@ You need Windows 11, or Windows 10 version 1809 or later, on a 64-bit PC.
 - Updates one app at a time, and tells you how each one went.
 - Leaves apps that need extra care unticked, such as databases, virtual machines and Linux on Windows, and says why.
 - Remembers which apps you unticked.
+- Cleans up after herself. Downloads go to a temporary folder and are deleted when each update ends, even if it fails.
+- Updates on a schedule, if you set one.
 - Finishes the app she is working on if you close her window halfway.
 
-She only looks for updates when you open her. She doesn't start with Windows or run in the background.
+## Updates on a schedule
 
-Some apps show a Windows permission prompt while they update. That prompt comes from the app's own installer.
+![Choosing weekdays at 20:00 and weekends at 03:00](docs/schedule.png)
+
+Choose *Set a schedule* to let her update your apps by herself. She updates every app you haven't unticked, including ones that turn up later. Pick the days and the time, such as weekdays at 20:00, and add as many times as you like, such as weekends at 03:00. She can wake the PC for it, too.
+
+Windows' own Task Scheduler opens her at those times, so she never runs in the background. She works from the taskbar and closes when she is done. Next time you open her, she tells you how it went. Without a schedule, she only looks for updates when you open her.
+
+Some apps show a Windows permission prompt while they update. That prompt comes from the app's own installer. During a scheduled round, an app whose prompt nobody answers is skipped.
 
 ## Where the updates come from
 
@@ -52,6 +62,22 @@ gh attestation verify Pippa_1.0.0_x64-setup.exe --repo mcpanayides/Pippa
 ```
 
 When Pippa updates herself, she refuses any file that isn't signed with her own key.
+
+## Questions
+
+**How do I update all my apps on Windows at once?** Open Pippa, leave the apps ticked, and press *Install updates*.
+
+**How is this different from `winget upgrade --all`?** You see what will change first, you choose, and you get a plain answer for each app. Downloads are also cleaned up afterwards.
+
+**Can Windows update my apps automatically at night?** Yes. Set a schedule in Pippa.
+
+**Is Pippa free?** Yes, for everyone, and the code is on this page.
+
+**An app keeps coming back in the list. Why?** Some apps don't tell Windows which version they are, so winget can't see that they are up to date. Untick them, and Pippa will remember.
+
+**Something went wrong.** [Open an issue](https://github.com/mcpanayides/Pippa/issues) and say what Pippa told you.
+
+If Pippa saves you time, a star helps other people find her.
 
 ## Build her yourself
 

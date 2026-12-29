@@ -1,8 +1,11 @@
 //! Pippa: Politely Installs Program Patches, After asking.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod schedule;
+mod tidy;
 mod winget;
 
-use serde::Serialize;
+use schedule::Schedule;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -14,6 +17,7 @@ use tauri_plugin_updater::UpdaterExt;
 use winget::{Outcome, Problem, Update};
 
 const REPO: &str = "https://github.com/mcpanayides/Pippa";
+const SCHEDULED: &str = "--scheduled";
 const APP_INSTALLER: &str = "ms-windows-store://pdp/?productid=9NBLGGH4NNS1";
 
 #[derive(Clone, Copy, PartialEq, Serialize, Debug)]
@@ -46,6 +50,16 @@ enum Busy {
     Installing,
 }
 
+/// How the last scheduled round went, for whoever opens Pippa next.
+#[derive(Clone, Serialize, Deserialize)]
+struct Last {
+    /// Seconds since 1970.
+    at: u64,
+    updated: usize,
+    failed: usize,
+    problem: String,
+}
+
 #[derive(Clone, Serialize)]
 struct State {
     version: &'static str,
@@ -63,17 +77,20 @@ struct State {
     renewing: Option<u8>,
     /// Run without being installed: a newer Pippa is then fetched from the website.
     portable: bool,
+    schedule: Schedule,
+    last: Option<Last>,
 }
 
 struct Pippa {
     state: Mutex<State>,
     exe: PathBuf,
     data: PathBuf,
+    tidy: tidy::Tidy,
     notify: Box<dyn Fn(&State) + Send + Sync>,
 }
 
 impl Pippa {
-    fn new(exe: PathBuf, data: PathBuf, portable: bool, notify: Box<dyn Fn(&State) + Send + Sync>) -> Self {
+    fn new(exe: PathBuf, data: PathBuf, temp: PathBuf, portable: bool, notify: Box<dyn Fn(&State) + Send + Sync>) -> Self {
         let _ = std::fs::create_dir_all(&data);
         let state = State {
             version: env!("CARGO_PKG_VERSION"),
@@ -86,8 +103,10 @@ impl Pippa {
             newer: None,
             renewing: None,
             portable,
+            schedule: read(&data.join("schedule.json")).unwrap_or_default(),
+            last: read(&data.join("last.json")),
         };
-        Self { state: Mutex::new(state), exe, data, notify }
+        Self { state: Mutex::new(state), exe, tidy: tidy::Tidy::new(temp, &data), data, notify }
     }
 
     fn change<T>(&self, f: impl FnOnce(&mut State) -> T) -> T {
@@ -110,14 +129,22 @@ impl Pippa {
             let _ = std::fs::rename(&path, self.data.join("pippa.old.log"));
         }
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-            let secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-            let _ = writeln!(f, "{} {text}", utc(secs));
+            let _ = writeln!(f, "{} {text}", utc(now()));
+        }
+    }
+
+    /// Removes downloads that are no longer needed, unless winget is still busy with one, which happens
+    /// when Pippa was closed in the middle of an installation.
+    fn clean_up(&self) {
+        let _ = std::fs::remove_file(self.output());
+        if !winget::running() {
+            self.tidy.sweep();
         }
     }
 
     /// Ticks the person changed themselves, by app. Everything else follows the default.
     fn picks(&self) -> BTreeMap<String, bool> {
-        std::fs::read_to_string(self.data.join("picks.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+        read(&self.data.join("picks.json")).unwrap_or_default()
     }
 
     fn pick(&self, ids: &[String], on: bool) {
@@ -125,9 +152,7 @@ impl Pippa {
         for id in ids {
             picks.insert(id.clone(), on);
         }
-        if let Ok(t) = serde_json::to_string_pretty(&picks) {
-            let _ = std::fs::write(self.data.join("picks.json"), t);
-        }
+        let _ = write(&self.data.join("picks.json"), &picks);
         self.change(|s| s.rows.iter_mut().filter(|r| ids.contains(&r.update.id)).for_each(|r| r.picked = on));
     }
 
@@ -147,7 +172,9 @@ impl Pippa {
         if !self.begin(Busy::Checking) {
             return;
         }
+        self.clean_up();
         let found = winget::list(&self.exe, &self.output());
+        self.clean_up();
         let picks = self.picks();
         self.change(|s| {
             s.busy = Busy::No;
@@ -165,6 +192,7 @@ impl Pippa {
         if !self.begin(Busy::Installing) {
             return;
         }
+        let _awake = Awake::new();
         let queue: Vec<Update> = self.change(|s| {
             s.stopping = false;
             let wanted = |r: &&mut Row| r.picked && matches!(r.step, Step::Ready | Step::Failed);
@@ -176,6 +204,9 @@ impl Pippa {
             }
             self.set(&u.id, Step::Installing, String::new());
             let mut shown = String::new();
+            // Written down first, so that the download is found again even if Pippa or the PC stops halfway.
+            let before = self.tidy.folders();
+            self.tidy.remember([format!("{}.{}", u.id, u.to)]);
             let r = winget::install(&self.exe, &u, &self.output(), |text| {
                 let line = winget::last_line(text);
                 if line != shown {
@@ -183,6 +214,9 @@ impl Pippa {
                     self.set(&u.id, Step::Installing, line);
                 }
             });
+            let said = std::fs::read(self.output()).unwrap_or_default();
+            self.tidy.remember_new(&before, &u.id, &String::from_utf8_lossy(&said));
+            self.clean_up();
             let (step, detail) = match r {
                 Ok(Outcome::Installed) => (Step::Installed, String::new()),
                 Ok(Outcome::Restart) => (Step::Restart, String::new()),
@@ -199,6 +233,23 @@ impl Pippa {
         });
     }
 
+    /// The round Windows starts at a chosen time: look, install what is ticked, and leave a note.
+    fn scheduled(&self) {
+        let _awake = Awake::new();
+        self.log("A scheduled round");
+        self.check();
+        self.install();
+        let s = self.state.lock().unwrap().clone();
+        let count = |step| s.rows.iter().filter(|r| r.step == step).count();
+        let problem = if s.missing { "Windows' App Installer isn't on this PC.".into() } else { s.problem };
+        if !problem.is_empty() {
+            self.log(&problem);
+        }
+        let last = Last { at: now(), updated: count(Step::Installed) + count(Step::Restart), failed: count(Step::Failed), problem };
+        let _ = write(&self.data.join("last.json"), &last);
+        self.change(|s| s.last = Some(last));
+    }
+
     fn set(&self, id: &str, step: Step, detail: String) {
         self.change(|s| {
             if let Some(r) = s.rows.iter_mut().find(|r| r.update.id == id) {
@@ -206,6 +257,45 @@ impl Pippa {
                 r.detail = detail;
             }
         });
+    }
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
+    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+}
+
+fn write(path: &Path, what: &impl Serialize) -> std::io::Result<()> {
+    std::fs::write(path, serde_json::to_string_pretty(what)?)
+}
+
+/// Keeps the PC from falling asleep halfway through an installation, for as long as it exists.
+/// Windows ties this to the thread, so it must end on the one it began on.
+struct Awake;
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+extern "system" {
+    fn SetThreadExecutionState(flags: u32) -> u32;
+}
+
+impl Awake {
+    fn new() -> Self {
+        #[cfg(windows)]
+        // SAFETY: takes a plain number and only changes this thread's power request.
+        unsafe { SetThreadExecutionState(0x8000_0001) };
+        Self
+    }
+}
+
+impl Drop for Awake {
+    fn drop(&mut self) {
+        #[cfg(windows)]
+        // SAFETY: as above.
+        unsafe { SetThreadExecutionState(0x8000_0000) };
     }
 }
 
@@ -272,6 +362,35 @@ fn open(p: Shared, app: AppHandle, what: &str) {
     };
 }
 
+#[tauri::command(async)]
+fn plan(p: Shared, schedule: Schedule) -> Result<(), String> {
+    schedule.check()?;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    schedule.apply(&schedule::task_name(), &exe, &p.data)?;
+    write(&p.data.join("schedule.json"), &schedule).map_err(|e| e.to_string())?;
+    p.change(|s| s.schedule = schedule);
+    Ok(())
+}
+
+/// The note about the last scheduled round has been read.
+#[tauri::command]
+fn seen(p: Shared) {
+    let _ = std::fs::remove_file(p.data.join("last.json"));
+    p.change(|s| s.last = None);
+}
+
+/// Runs a scheduled round. Pippa closes afterwards, unless someone has opened her window by then.
+fn run_scheduled(app: AppHandle, close: bool) {
+    let p = app.state::<Arc<Pippa>>().inner().clone();
+    std::thread::spawn(move || {
+        p.scheduled();
+        let hidden = app.get_webview_window("main").is_none_or(|w| w.is_minimized().unwrap_or(false));
+        if p.state.lock().unwrap().closing || (close && hidden) {
+            app.exit(0);
+        }
+    });
+}
+
 /// Asks GitHub whether there is a newer Pippa. Only ever says so; it installs when told to.
 async fn look_for_newer(app: AppHandle) {
     let Ok(updater) = app.updater() else { return };
@@ -326,7 +445,14 @@ fn is_portable(exe: &Path) -> bool {
 
 fn main() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if args.iter().any(|a| a == SCHEDULED) {
+                // She is open already, so she does it there, without getting in the way.
+                if app.state::<Arc<Pippa>>().state.lock().unwrap().busy == Busy::No {
+                    run_scheduled(app.clone(), false);
+                }
+                return;
+            }
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.unminimize();
                 let _ = w.set_focus();
@@ -336,13 +462,31 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let h = app.handle().clone();
+            let h2 = h.clone();
             let portable = is_portable(&std::env::current_exe()?);
             let data = app.path().app_local_data_dir()?;
-            let p = Arc::new(Pippa::new(winget::exe(), data, portable, Box::new(move |s| {
+            let p = Arc::new(Pippa::new(winget::exe(), data, std::env::temp_dir(), portable, Box::new(move |s| {
                 let _ = h.emit("state", s);
             })));
             app.manage(p.clone());
-            std::thread::spawn(move || p.check());
+            let w = app.get_webview_window("main").ok_or("no window")?;
+            if std::env::args().any(|a| a == SCHEDULED) {
+                // On the taskbar, so she can be seen and stopped, but not in the way.
+                w.minimize()?;
+                w.show()?;
+                run_scheduled(h2, true);
+            } else {
+                w.show()?;
+                w.set_focus()?;
+                std::thread::spawn(move || {
+                    // Pippa may have been moved, or Windows may have lost the schedule.
+                    let s = p.state.lock().unwrap().schedule.clone();
+                    if let (true, Ok(exe)) = (s.on, std::env::current_exe()) {
+                        let _ = s.apply(&schedule::task_name(), &exe, &p.data);
+                    }
+                    p.check();
+                });
+            }
             let h = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 std::thread::sleep(Duration::from_secs(2));
@@ -367,7 +511,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![state, check, install, pick, stop, open, renew])
+        .invoke_handler(tauri::generate_handler![state, check, install, pick, stop, open, renew, plan, seen])
         .run(tauri::generate_context!())
         .expect("Pippa could not start");
 }
@@ -383,7 +527,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let exe = dir.join("winget.cmd");
         std::fs::write(&exe, script.replace('\n', "\r\n")).unwrap();
-        Pippa::new(exe, dir.join("data"), true, Box::new(|_| {}))
+        Pippa::new(exe, dir.join("data"), dir, true, Box::new(|_| {}))
     }
 
     const FOUR: &str = r#"@echo off
@@ -398,6 +542,8 @@ echo Linux     Microsoft.WSL  1.0     2.0       winget
 echo 4 upgrades available.
 exit /b 0
 :install
+mkdir "%~dp0WinGet\%3.2.0"
+echo x> "%~dp0WinGet\%3.2.0\setup.exe"
 if "%3"=="Test.Busy" exit /b -1978334975
 if "%3"=="Test.Reboot" exit /b -1978334967
 exit /b 0
@@ -422,11 +568,22 @@ exit /b 0
         let calls = std::fs::read_to_string(p.exe.with_file_name("calls.txt")).unwrap();
         assert!(!calls.contains("Microsoft.WSL"), "an unticked app was touched");
         assert!(calls.contains("--id Test.Good --exact --source winget"));
+        assert!(p.tidy.folders().is_empty(), "downloads were left behind: {:?}", p.tidy.folders());
+        assert!(!p.output().exists());
         // A second round only repeats what failed.
         p.install();
         let calls = std::fs::read_to_string(p.exe.with_file_name("calls.txt")).unwrap();
         assert_eq!((calls.matches("Test.Good").count(), calls.matches("Test.Busy").count()), (1, 2));
         assert!(std::fs::read_to_string(p.data.join("pippa.log")).unwrap().contains("Test.Busy 1.0 -> 2.0: Failed"));
+    }
+
+    #[test]
+    fn a_scheduled_round_leaves_a_note() {
+        let p = pretend("scheduled", FOUR);
+        p.scheduled();
+        let last: Last = read(&p.data.join("last.json")).unwrap();
+        assert_eq!((last.updated, last.failed, last.problem.as_str()), (2, 1, ""));
+        assert_eq!(steps(&p)[3], Step::Ready, "an app that needs care was updated");
     }
 
     #[test]
