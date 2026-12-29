@@ -43,7 +43,7 @@ jobs:
           uploadUpdaterJson: true
           args: --bundles nsis
       - name: Add the copy that runs without installing
-        run: cp src-tauri/target/release/pippa.exe Pippa_${TAG#v}_portable.exe && gh release upload "$TAG" Pippa_${TAG#v}_portable.exe
+        run: cp src-tauri/target/release/pippa.exe Pippa_${TAG#v}_portable.exe && gh release upload "$TAG" Pippa_${TAG#v}_portable.exe --clobber
       - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
         with:
           subject-path: |
