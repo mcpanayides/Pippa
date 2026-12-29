@@ -1,0 +1,39 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Pippa",
+  "version": "1.0.0",
+  "identifier": "io.github.mcpanayides.pippa",
+  "build": { "frontendDist": "../ui" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      { "label": "main", "title": "Pippa", "width": 760, "height": 720, "minWidth": 480, "minHeight": 420 }
+    ],
+    "security": {
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.ico", "icons/icon.png"],
+    "createUpdaterArtifacts": true,
+    "publisher": "Mia Christina Panayides",
+    "copyright": "Copyright © 2026 Mia Christina Panayides",
+    "homepage": "https://github.com/mcpanayides/Pippa",
+    "license": "MIT",
+    "shortDescription": "Politely Installs Program Patches, After asking.",
+    "longDescription": "Shows which of your Windows apps have updates, and installs the ones you choose.",
+    "windows": {
+      "webviewInstallMode": { "type": "downloadBootstrapper" },
+      "nsis": { "installMode": "currentUser", "displayLanguageSelector": false, "languages": ["English"] }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": ["https://github.com/mcpanayides/Pippa/releases/latest/download/latest.json"],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDdEMTlBQUYxNjdBMDU2N0UKUldSK1ZxQm44YW9aZmVjNE9mUFdieXBFMGg2RTYyK2FlNTEvaTFzQ1ZweC9zYkhEclYrU0tEaHAK",
+      "windows": { "installMode": "passive" }
+    }
+  }
+}

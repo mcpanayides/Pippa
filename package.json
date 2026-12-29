@@ -1,0 +1,15 @@
+{
+  "name": "pippa",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Politely Installs Program Patches, After asking.",
+  "author": "Mia Christina Panayides",
+  "license": "MIT",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "test": "cargo test --manifest-path src-tauri/Cargo.toml",
+    "build": "tauri build --bundles nsis"
+  },
+  "devDependencies": { "@tauri-apps/cli": "^2" }
+}

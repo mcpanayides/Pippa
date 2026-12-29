@@ -1,0 +1,57 @@
+# Push a tag such as v1.0.1 to publish that version.
+name: Release
+on:
+  push: { tags: ['v*'] }
+permissions: { contents: read }
+jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+  release:
+    needs: test
+    runs-on: windows-latest
+    permissions: { contents: write, id-token: write, attestations: write }
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: The tag, the app and its files must agree on the version
+        run: |
+          v=${TAG#v}
+          for f in package.json src-tauri/tauri.conf.json; do [ "$(jq -r .version $f)" = "$v" ] || { echo "::error::$f is not $v"; exit 1; }; done
+          grep -q "^version = \"$v\"" src-tauri/Cargo.toml || { echo "::error::Cargo.toml is not $v"; exit 1; }
+          grep -q "^## $v" CHANGELOG.md || { echo "::error::CHANGELOG.md says nothing about $v"; exit 1; }
+          awk -v v="## $v" 'index($0, v) == 1 {on=1; next} /^## /{on=0} on' CHANGELOG.md > notes.md
+          { echo 'NOTES<<END_OF_NOTES'; cat notes.md; echo END_OF_NOTES; } >> "$GITHUB_ENV"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 22 }
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with: { workspaces: src-tauri }
+      - run: npm ci
+      - uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # v1
+        id: build
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: Pippa ${{ github.ref_name }}
+          releaseBody: ${{ env.NOTES }}
+          releaseDraft: true
+          uploadUpdaterJson: true
+          args: --bundles nsis
+      - name: Add the copy that runs without installing
+        run: cp src-tauri/target/release/pippa.exe Pippa_${TAG#v}_portable.exe && gh release upload "$TAG" Pippa_${TAG#v}_portable.exe
+      - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        with:
+          subject-path: |
+            src-tauri/target/release/bundle/nsis/*-setup.exe
+            Pippa_*_portable.exe
+      - name: Publish only if installed copies will be able to update from it
+        run: |
+          gh release download "$TAG" -p latest.json
+          [ "$(jq -r .version latest.json)" = "${TAG#v}" ]
+          [ -n "$(jq -r '.platforms["windows-x86_64"].signature // empty' latest.json)" ]
+          gh release edit "$TAG" --draft=false --latest

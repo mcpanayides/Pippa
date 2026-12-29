@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pippa</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <svg id="pip" viewBox="0 -18 64 98" aria-hidden="true">
+    <path class="leaf" d="M32 5C31 0 31.5-3 32-6M32-5C24-4 18-8 16-15C25-17 31-13 32-5ZM32-5C33-12 39-16 47-14C46-6 40-3 32-5Z"/>
+    <path class="body" d="M32 3C37 16 58 30 58 51a26 26 0 0 1-52 0C6 30 27 16 32 3Z"/>
+    <path class="shine" d="M16 41c1-7 5-12 9-16"/>
+    <g class="eyes open"><circle cx="23" cy="50" r="3.6"/><circle cx="41" cy="50" r="3.6"/></g>
+    <g class="eyes shut"><path d="M18.5 50q4.5 4 9 0M36.5 50q4.5 4 9 0"/></g>
+    <path class="mouth smile" d="M26 59q6 6 12 0"/>
+    <path class="mouth small" d="M29 61h6"/>
+  </svg>
+  <div>
+    <h1 id="title" role="status">Hello, I'm Pippa.</h1>
+    <p id="sub"></p>
+  </div>
+</header>
+<div id="bar" role="progressbar" aria-label="Updates installed" hidden><i></i></div>
+
+<div id="newer" class="strip" hidden>
+  <span></span><button id="renew" class="quiet"></button>
+</div>
+<div id="problem" class="strip bad" role="alert" hidden></div>
+
+<main>
+  <div id="tools" hidden>
+    <label><input type="checkbox" id="all"><span id="count"></span></label>
+    <button id="again" class="quiet">Check again</button>
+  </div>
+  <ul id="list" aria-label="Updates"></ul>
+  <div id="empty" hidden><p></p><button class="quiet"></button></div>
+</main>
+
+<footer>
+  <p id="foot"></p>
+  <button id="go" class="main" hidden></button>
+</footer>
+<div id="about">
+  <span id="version"></span>
+  <button class="link" data-open="website">About Pippa</button>
+  <button class="link" data-open="log">History</button>
+</div>
+<script src="pippa.js"></script>
+</body>
+</html>

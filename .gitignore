@@ -1,0 +1,10 @@
+node_modules/
+target/
+src-tauri/gen/
+*.key
+*.key.pub
+*.pfx
+*.p12
+.env
+.claude/
+.impeccable/
